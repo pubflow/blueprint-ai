@@ -1,0 +1,499 @@
+{
+  "schema_version": "2026-10-14",
+  "blueprint_standard": "pubflow-blueprint/v3",
+  "template_id": "video-streaming-netflix",
+  "template_mode": "blueprint_base",
+  "available_modes": ["blueprint_base", "full_pack"],
+  "title": "StreamVault — Multi-Profile Video Streaming Platform (Netflix Archetype)",
+  "goal": "Deliver adaptive HLS video streaming across Web TV and Mobile with household profiles, parental maturity gates, concurrent stream enforcement, and studio content ingestion.",
+  "summary": "Coordinated Catalog & Playback API, Web & Smart TV Portal, and Mobile Companion App sharing Flowless managed identity and a 3-tier HybridCache (L1 LRU + L2 Redis + L3 PostgreSQL).",
+  "scope": "project",
+  "depth": "detailed",
+  "primary_app_type": "native",
+  "product_brief": {
+    "problem": "Independent media networks and niche streaming services need a multi-profile SVOD platform without building custom auth, parental maturity filtering, concurrent stream locks, and signed HLS delivery from scratch.",
+    "target_users": [
+      "Account Owners (Subscribers)",
+      "Household Profile Viewers (Adults & Kids)",
+      "Studio Content Admins"
+    ],
+    "value_proposition": "Household profile isolation, maturity-gated catalog discovery, L2 Redis concurrent stream enforcement, and cross-device Continue Watching sync.",
+    "success_metrics": [
+      "Catalog Billboard P95 latency < 50ms via 3-tier HybridCache",
+      "Playback Session authorization P95 < 120ms",
+      "Zero unsigned HLS manifest URLs exposed to clients"
+    ]
+  },
+  "users_roles": [
+    {
+      "id": "role:subscriber_owner",
+      "name": "Account Owner (Subscriber)",
+      "user_type": "subscriber",
+      "description": "Primary account holder managing subscription tier, up to 5 household profiles, and parental PINs.",
+      "auth_level": "authenticated",
+      "permissions": ["profiles:manage", "billing:manage", "catalog:watch", "watchlist:write"]
+    },
+    {
+      "id": "role:profile_viewer",
+      "name": "Household Profile Viewer",
+      "user_type": "viewer",
+      "description": "Active household profile browsing catalog filtered by max_maturity_rank and syncing personal watch history.",
+      "auth_level": "authenticated",
+      "permissions": ["catalog:watch", "watchlist:write"]
+    },
+    {
+      "id": "role:content_admin",
+      "name": "Studio Content Admin",
+      "user_type": "admin",
+      "description": "Media operations administrator uploading HLS master manifests, setting maturity ratings, and publishing titles.",
+      "auth_level": "authenticated_mfa",
+      "permissions": ["studio:upload", "catalog:publish", "analytics:read"]
+    }
+  ],
+  "policies": [
+    {
+      "id": "policy:profile_ownership",
+      "name": "Household Profile Ownership & PIN Guard",
+      "target_type": "entity_and_route",
+      "targets": [
+        "entity:profiles",
+        "entity:watch_history",
+        "route:list_profiles",
+        "route:create_profile",
+        "route:get_billboard",
+        "route:start_playback",
+        "route:save_progress"
+      ],
+      "allowed_roles": ["role:subscriber_owner", "role:profile_viewer"],
+      "middleware": "requireAuth + resolveHouseholdProfile",
+      "rule_expression": "profile.account_user_id == req.user.id",
+      "denial_behavior": "403 Forbidden with code PROFILE_ACCESS_DENIED"
+    },
+    {
+      "id": "policy:maturity_gate",
+      "name": "Profile Maturity Rating Enforcement",
+      "target_type": "entity_and_route",
+      "targets": ["entity:titles", "route:get_billboard", "route:start_playback"],
+      "allowed_roles": ["role:subscriber_owner", "role:profile_viewer"],
+      "middleware": "requireAuth + resolveHouseholdProfile + enforceProfileMaturity",
+      "rule_expression": "activeProfile.max_maturity_rank >= title.maturity_rank",
+      "denial_behavior": "403 Forbidden with code MATURITY_RESTRICTED"
+    },
+    {
+      "id": "policy:concurrent_streams",
+      "name": "Subscription Tier Concurrent Stream Limit",
+      "target_type": "route",
+      "targets": ["route:start_playback"],
+      "allowed_roles": ["role:subscriber_owner", "role:profile_viewer"],
+      "middleware": "requireAuth + enforceConcurrentStreamLimit",
+      "rule_expression": "active_stream_leases(req.user.id) < subscription.max_streams",
+      "denial_behavior": "429 Too Many Requests with code STREAM_LIMIT_REACHED"
+    },
+    {
+      "id": "policy:studio_admin_only",
+      "name": "Studio Publishing & Cache Invalidation Guard",
+      "target_type": "entity_and_route",
+      "targets": ["entity:titles", "entity:episodes", "route:studio_publish"],
+      "allowed_roles": ["role:content_admin"],
+      "middleware": "requireUserType('admin') + requirePermission('catalog:publish')",
+      "rule_expression": "req.user.userType == 'admin' && 'catalog:publish' in req.user.permissions",
+      "denial_behavior": "403 Forbidden with code INSUFFICIENT_STUDIO_PRIVILEGES"
+    }
+  ],
+  "features": [
+    {
+      "id": "feat:household_profiles",
+      "name": "Household Profile Switcher & Parental Controls",
+      "priority": "P0",
+      "description": "Up to 5 profiles per subscriber account with Kids mode and optional 4-digit PIN.",
+      "roles": ["role:subscriber_owner", "role:profile_viewer"]
+    },
+    {
+      "id": "feat:maturity_filtered_billboard",
+      "name": "Maturity-Filtered Billboard & Genre Rows",
+      "priority": "P0",
+      "description": "Hero billboard, Continue Watching rail, and genre carousels filtered by active profile maturity rank.",
+      "roles": ["role:subscriber_owner", "role:profile_viewer"]
+    },
+    {
+      "id": "feat:concurrent_stream_guard",
+      "name": "Signed HLS Playback & Concurrent Stream Guard",
+      "priority": "P0",
+      "description": "Acquires L2 Redis stream lease and issues short-lived HMAC-signed HLS manifest URLs.",
+      "roles": ["role:subscriber_owner", "role:profile_viewer"]
+    },
+    {
+      "id": "feat:continue_watching",
+      "name": "Cross-Device Watch Progress Heartbeat",
+      "priority": "P0",
+      "description": "15-second heartbeat saving playback position and renewing active Redis stream lease.",
+      "roles": ["role:subscriber_owner", "role:profile_viewer"]
+    },
+    {
+      "id": "feat:studio_ingest",
+      "name": "Studio Title & Episode Publishing Console",
+      "priority": "P1",
+      "description": "Admin console for ingesting titles/episodes and invalidating catalog HybridCache.",
+      "roles": ["role:content_admin"]
+    }
+  ],
+  "apps": [
+    {
+      "id": "app:streaming-api",
+      "name": "Catalog & Playback API",
+      "role": "backend",
+      "app_type": "node-backend",
+      "default_framework": "node-backend",
+      "swappable_frameworks": [
+        "node-backend",
+        "go-backend",
+        "python-backend",
+        "rust-backend",
+        "elixir-backend"
+      ],
+      "stack": "Node.js + TypeScript + Hono + PostgreSQL + Redis HybridCache (or swapped target framework)",
+      "responsibility": "Validates Flowless sessions via Bridge Validation, enforces maturity and concurrent stream policies, manages 3-tier HybridCache, and signs HLS URLs.",
+      "full_pack_repo": "pubflow-templates/netflix-streaming-api-node"
+    },
+    {
+      "id": "app:web-tv",
+      "name": "Web & Smart TV Portal",
+      "role": "web",
+      "app_type": "nextjs",
+      "default_framework": "nextjs",
+      "swappable_frameworks": ["nextjs", "react"],
+      "stack": "Next.js App Router + Tailwind CSS + HLS.js",
+      "responsibility": "Household profile switcher, hero billboard, adaptive HLS video player, and Studio Admin console.",
+      "full_pack_repo": "pubflow-templates/netflix-web-tv-nextjs"
+    },
+    {
+      "id": "app:mobile-player",
+      "name": "Mobile Companion App",
+      "role": "mobile",
+      "app_type": "react-native",
+      "default_framework": "react-native",
+      "swappable_frameworks": ["react-native"],
+      "stack": "React Native + Expo + NativeWind + expo-av",
+      "responsibility": "Mobile catalog browsing, adaptive HLS playback, 15s progress heartbeats, and offline downloads.",
+      "full_pack_repo": "pubflow-templates/netflix-mobile-expo"
+    }
+  ],
+  "full_pack": {
+    "available": true,
+    "pack_id": "pack:video-streaming-netflix-full",
+    "description": "Complete pre-built multi-repository system (Next.js Web TV + Expo Mobile + Node.js API + Flowless Auth + /blueprint) ready to clone and run immediately.",
+    "included_repositories": [
+      {
+        "app_id": "app:streaming-api",
+        "framework": "node-backend",
+        "repo_slug": "pubflow-templates/netflix-streaming-api-node"
+      },
+      {
+        "app_id": "app:web-tv",
+        "framework": "nextjs",
+        "repo_slug": "pubflow-templates/netflix-web-tv-nextjs"
+      },
+      {
+        "app_id": "app:mobile-player",
+        "framework": "react-native",
+        "repo_slug": "pubflow-templates/netflix-mobile-expo"
+      }
+    ]
+  },
+  "architecture": {
+    "overview": "Stateless application tier behind a load balancer. Flowless owns identity and sessions; Catalog & Playback API validates X-Session-ID via HTTP Bridge Validation and coordinates catalog caching and active stream leases through a 3-tier HybridCache (L1 LRU -> L2 Redis -> L3 PostgreSQL).",
+    "trust_boundary": "Web and mobile clients hold only an opaque Flowless sessionId and active X-Profile-ID. X-Bridge-Secret and HLS_SIGNING_SECRET remain strictly on the backend.",
+    "cache_strategy": {
+      "pattern": "3-tier-hybrid-cache",
+      "l1_memory_ttl_ms": 15000,
+      "l2_redis_ttl_sec": 300,
+      "fallback_mode": "degrade_to_l1_and_db_on_redis_outage"
+    }
+  },
+  "database_schema": {
+    "sql_dialects": ["libsql", "d1", "postgresql", "mysql", "cockroach"],
+    "entities": [
+      {
+        "id": "entity:users",
+        "table": "users",
+        "origin": "flowless_core",
+        "purpose": "Canonical Flowless identity table (pubflow.com/schema) where all user accounts and user_types originate.",
+        "columns": [
+          { "name": "id", "type": "TEXT", "pk": true, "nullable": false, "security": "standard", "description": "Canonical Flowless user ID (req.user.id)" },
+          { "name": "name", "type": "TEXT", "nullable": true, "security": "sensitive_pii", "description": "First name" },
+          { "name": "last_name", "type": "TEXT", "nullable": true, "security": "sensitive_pii", "description": "Last name" },
+          { "name": "email", "type": "TEXT", "unique": true, "nullable": false, "security": "sensitive_pii", "description": "Primary login email" },
+          { "name": "user_type", "type": "TEXT", "nullable": false, "default": "customer", "security": "standard", "description": "Role discriminator (customer, subscriber, viewer, admin)" },
+          { "name": "picture", "type": "TEXT", "nullable": true, "security": "standard", "description": "Avatar URL" },
+          { "name": "user_name", "type": "TEXT", "unique": true, "nullable": true, "security": "standard", "description": "Unique username" },
+          { "name": "password_hash", "type": "TEXT", "nullable": true, "security": "hashed_never_return", "description": "Argon2id hash managed by Flowless; never serialized" },
+          { "name": "is_verified", "type": "BOOLEAN", "nullable": false, "default": 0, "security": "standard", "description": "Email verification flag (INTEGER 0/1 in LibSQL/D1, BOOLEAN in PG)" },
+          { "name": "phone", "type": "TEXT", "unique": true, "nullable": true, "security": "sensitive_pii", "description": "Phone number" },
+          { "name": "two_factor", "type": "BOOLEAN", "nullable": false, "default": 0, "security": "standard", "description": "Whether 2FA is active" },
+          { "name": "lang", "type": "TEXT", "nullable": true, "security": "standard", "description": "Preferred language" },
+          { "name": "metadata", "type": "JSON", "nullable": true, "security": "standard", "description": "Extensible JSON metadata" },
+          { "name": "mobile", "type": "TEXT", "nullable": true, "security": "sensitive_pii", "description": "Secondary mobile phone" },
+          { "name": "tmz", "type": "TEXT", "nullable": true, "security": "standard", "description": "IANA timezone" },
+          { "name": "bio", "type": "TEXT", "nullable": true, "security": "standard", "description": "User biography" },
+          { "name": "dob", "type": "TEXT", "nullable": true, "security": "sensitive_pii", "description": "Date of birth YYYY-MM-DD" },
+          { "name": "recovery_email", "type": "TEXT", "nullable": true, "security": "sensitive_pii", "description": "Recovery email address" },
+          { "name": "display_name", "type": "TEXT", "nullable": true, "security": "standard", "description": "Public display name" },
+          { "name": "first_time", "type": "BOOLEAN", "nullable": false, "default": 1, "security": "standard", "description": "First-time onboarding flag" },
+          { "name": "deleted_at", "type": "TEXT", "nullable": true, "security": "standard", "description": "Soft-delete timestamp" },
+          { "name": "deletion_reason", "type": "TEXT", "nullable": true, "security": "standard", "description": "Soft-delete reason" },
+          { "name": "gender", "type": "TEXT", "nullable": true, "security": "sensitive_pii", "description": "ISO 5218 gender" },
+          { "name": "title", "type": "TEXT", "nullable": true, "security": "standard", "description": "Courtesy title" },
+          { "name": "reference_id", "type": "TEXT", "nullable": true, "security": "standard", "description": "External system reference ID" },
+          { "name": "created_at", "type": "TIMESTAMP", "nullable": true, "default": "CURRENT_TIMESTAMP", "security": "standard", "description": "Account creation timestamp" },
+          { "name": "updated_at", "type": "TIMESTAMP", "nullable": true, "default": "CURRENT_TIMESTAMP", "security": "standard", "description": "Account update timestamp" }
+        ]
+      },
+      {
+        "id": "entity:subscriptions",
+        "table": "subscriptions",
+        "origin": "domain",
+        "purpose": "Account holder subscription tier and concurrent stream entitlement anchored on users(id).",
+        "columns": [
+          { "name": "id", "type": "TEXT", "pk": true, "nullable": false, "security": "standard", "description": "Subscription record ID" },
+          { "name": "user_id", "type": "TEXT", "unique": true, "nullable": false, "references": "users.id", "on_delete": "CASCADE", "security": "standard", "description": "Verified Flowless user ID" },
+          { "name": "plan_tier", "type": "TEXT", "nullable": false, "default": "standard", "security": "standard", "description": "basic | standard | premium" },
+          { "name": "max_streams", "type": "INTEGER", "nullable": false, "default": 2, "security": "standard", "description": "Concurrent stream limit (1, 2, or 4)" },
+          { "name": "status", "type": "TEXT", "nullable": false, "default": "active", "security": "standard", "description": "active | past_due | canceled" },
+          { "name": "current_period_end", "type": "TIMESTAMP", "nullable": false, "security": "standard", "description": "Billing cycle end timestamp" },
+          { "name": "created_at", "type": "TIMESTAMP", "nullable": false, "default": "CURRENT_TIMESTAMP", "security": "standard", "description": "Creation timestamp" }
+        ]
+      },
+      {
+        "id": "entity:profiles",
+        "table": "profiles",
+        "origin": "domain",
+        "purpose": "Up to 5 household viewer profiles per Flowless account_user_id.",
+        "columns": [
+          { "name": "id", "type": "TEXT", "pk": true, "nullable": false, "security": "standard", "description": "Profile ID sent in X-Profile-ID" },
+          { "name": "account_user_id", "type": "TEXT", "nullable": false, "references": "users.id", "on_delete": "CASCADE", "security": "standard", "description": "Owning Flowless user ID" },
+          { "name": "display_name", "type": "TEXT", "nullable": false, "security": "standard", "description": "Profile display name" },
+          { "name": "avatar_url", "type": "TEXT", "nullable": false, "security": "standard", "description": "Avatar URL" },
+          { "name": "is_kids", "type": "BOOLEAN", "nullable": false, "default": 0, "security": "standard", "description": "Kids mode flag" },
+          { "name": "max_maturity_rank", "type": "INTEGER", "nullable": false, "default": 40, "security": "standard", "description": "10=G, 20=PG, 30=PG-13, 40=TV-MA" },
+          { "name": "pin_hash", "type": "TEXT", "nullable": true, "security": "hashed_never_return", "description": "Optional 4-digit PIN hashed with Argon2id; never returned in JSON" },
+          { "name": "created_at", "type": "TIMESTAMP", "nullable": false, "default": "CURRENT_TIMESTAMP", "security": "standard", "description": "Creation timestamp" }
+        ]
+      },
+      {
+        "id": "entity:titles",
+        "table": "titles",
+        "origin": "domain",
+        "purpose": "Catalog of movies and series metadata with internal HLS keys and external Vault DRM references.",
+        "columns": [
+          { "name": "id", "type": "TEXT", "pk": true, "nullable": false, "security": "standard", "description": "Title ID" },
+          { "name": "slug", "type": "TEXT", "unique": true, "nullable": false, "security": "standard", "description": "URL-safe slug" },
+          { "name": "created_by_user_id", "type": "TEXT", "nullable": true, "references": "users.id", "on_delete": "SET NULL", "security": "standard", "description": "Studio admin user who ingested the title" },
+          { "name": "title", "type": "TEXT", "nullable": false, "security": "standard", "description": "Display title" },
+          { "name": "synopsis", "type": "TEXT", "nullable": false, "security": "standard", "description": "Summary synopsis" },
+          { "name": "content_type", "type": "TEXT", "nullable": false, "security": "standard", "description": "movie | series" },
+          { "name": "genre", "type": "TEXT", "nullable": false, "security": "standard", "description": "Primary genre row" },
+          { "name": "release_year", "type": "INTEGER", "nullable": false, "security": "standard", "description": "Release year" },
+          { "name": "maturity_rank", "type": "INTEGER", "nullable": false, "security": "standard", "description": "Maturity rank (10, 20, 30, 40)" },
+          { "name": "maturity_label", "type": "TEXT", "nullable": false, "security": "standard", "description": "G | PG | PG-13 | TV-MA" },
+          { "name": "hero_backdrop_url", "type": "TEXT", "nullable": false, "security": "standard", "description": "16:9 backdrop image" },
+          { "name": "poster_url", "type": "TEXT", "nullable": false, "security": "standard", "description": "Vertical poster image" },
+          { "name": "hls_master_key", "type": "TEXT", "nullable": true, "security": "encrypted_server_only", "description": "Internal storage key signed only by POST /api/v1/playback/session" },
+          { "name": "drm_key_vault_ref", "type": "TEXT", "nullable": true, "security": "managed_external_vault", "vault_provider": "azure_key_vault", "description": "External Azure Key Vault / AWS KMS secret URI for DRM content key rotation" },
+          { "name": "duration_sec", "type": "INTEGER", "nullable": true, "security": "standard", "description": "Movie duration in seconds" },
+          { "name": "is_featured", "type": "BOOLEAN", "nullable": false, "default": 0, "security": "standard", "description": "Featured on hero billboard" },
+          { "name": "is_published", "type": "BOOLEAN", "nullable": false, "default": 0, "security": "standard", "description": "Published status" },
+          { "name": "created_at", "type": "TIMESTAMP", "nullable": false, "default": "CURRENT_TIMESTAMP", "security": "standard", "description": "Creation timestamp" }
+        ]
+      },
+      {
+        "id": "entity:episodes",
+        "table": "episodes",
+        "origin": "domain",
+        "purpose": "Seasons and episodes belonging to a series title.",
+        "columns": [
+          { "name": "id", "type": "TEXT", "pk": true, "nullable": false, "security": "standard", "description": "Episode ID" },
+          { "name": "title_id", "type": "TEXT", "nullable": false, "references": "titles.id", "on_delete": "CASCADE", "security": "standard", "description": "Parent series ID" },
+          { "name": "season_number", "type": "INTEGER", "nullable": false, "security": "standard", "description": "1-based season number" },
+          { "name": "episode_number", "type": "INTEGER", "nullable": false, "security": "standard", "description": "1-based episode number" },
+          { "name": "title", "type": "TEXT", "nullable": false, "security": "standard", "description": "Episode title" },
+          { "name": "synopsis", "type": "TEXT", "nullable": false, "security": "standard", "description": "Episode synopsis" },
+          { "name": "duration_sec", "type": "INTEGER", "nullable": false, "security": "standard", "description": "Runtime in seconds" },
+          { "name": "thumbnail_url", "type": "TEXT", "nullable": false, "security": "standard", "description": "Episode thumbnail URL" },
+          { "name": "hls_manifest_key", "type": "TEXT", "nullable": false, "security": "encrypted_server_only", "description": "Internal HLS manifest key signed only on playback start" },
+          { "name": "created_at", "type": "TIMESTAMP", "nullable": false, "default": "CURRENT_TIMESTAMP", "security": "standard", "description": "Creation timestamp" }
+        ]
+      },
+      {
+        "id": "entity:watch_history",
+        "table": "watch_history",
+        "origin": "domain",
+        "purpose": "Per-profile playback progress for Continue Watching rails.",
+        "columns": [
+          { "name": "id", "type": "TEXT", "pk": true, "nullable": false, "security": "standard", "description": "Watch history ID" },
+          { "name": "profile_id", "type": "TEXT", "nullable": false, "references": "profiles.id", "on_delete": "CASCADE", "security": "standard", "description": "Active household profile ID" },
+          { "name": "title_id", "type": "TEXT", "nullable": false, "references": "titles.id", "on_delete": "CASCADE", "security": "standard", "description": "Movie or series ID" },
+          { "name": "episode_id", "type": "TEXT", "nullable": true, "references": "episodes.id", "on_delete": "CASCADE", "security": "standard", "description": "Episode ID if series" },
+          { "name": "position_sec", "type": "INTEGER", "nullable": false, "default": 0, "security": "standard", "description": "Last saved playback position in seconds" },
+          { "name": "duration_sec", "type": "INTEGER", "nullable": false, "security": "standard", "description": "Total duration in seconds" },
+          { "name": "completed", "type": "BOOLEAN", "nullable": false, "default": 0, "security": "standard", "description": "Completed threshold flag" },
+          { "name": "updated_at", "type": "TIMESTAMP", "nullable": false, "default": "CURRENT_TIMESTAMP", "security": "standard", "description": "Last heartbeat timestamp" }
+        ]
+      }
+    ],
+    "relations": [
+      { "from": "entity:users", "to": "entity:subscriptions", "type": "one_to_one", "fk": "user_id" },
+      { "from": "entity:users", "to": "entity:profiles", "type": "one_to_many", "fk": "account_user_id" },
+      { "from": "entity:users", "to": "entity:titles", "type": "one_to_many", "fk": "created_by_user_id" },
+      { "from": "entity:profiles", "to": "entity:watch_history", "type": "one_to_many", "fk": "profile_id" },
+      { "from": "entity:titles", "to": "entity:episodes", "type": "one_to_many", "fk": "title_id" },
+      { "from": "entity:titles", "to": "entity:watch_history", "type": "one_to_many", "fk": "title_id" }
+    ],
+    "indexes": [
+      { "name": "idx_users_email", "table": "users", "columns": ["email"] },
+      { "name": "idx_users_user_name", "table": "users", "columns": ["user_name"] },
+      { "name": "idx_users_user_type", "table": "users", "columns": ["user_type"] },
+      { "name": "idx_profiles_account_user_id", "table": "profiles", "columns": ["account_user_id"] },
+      { "name": "idx_titles_published_maturity_genre", "table": "titles", "columns": ["is_published", "maturity_rank", "genre"] },
+      { "name": "idx_episodes_title_season_ep", "table": "episodes", "columns": ["title_id", "season_number", "episode_number"], "unique": true },
+      { "name": "idx_watch_history_profile_title_unique", "table": "watch_history", "columns": ["profile_id", "title_id"], "unique": true },
+      { "name": "idx_watch_history_continue_watching", "table": "watch_history", "columns": ["profile_id", "completed", "updated_at"] }
+    ],
+    "policies": [
+      { "entity": "entity:profiles", "policy_id": "policy:profile_ownership" },
+      { "entity": "entity:titles", "policy_id": "policy:maturity_gate" },
+      { "entity": "entity:watch_history", "policy_id": "policy:profile_ownership" }
+    ]
+  },
+  "api_plan": [
+    {
+      "id": "route:list_profiles",
+      "method": "GET",
+      "path": "/api/v1/profiles",
+      "owner_app_id": "app:streaming-api",
+      "auth": "requireAuth",
+      "allowed_roles": ["role:subscriber_owner", "role:profile_viewer"],
+      "policies": ["policy:profile_ownership"],
+      "purpose": "Lists household profiles for the authenticated Flowless user with pin_hash redacted."
+    },
+    {
+      "id": "route:create_profile",
+      "method": "POST",
+      "path": "/api/v1/profiles",
+      "owner_app_id": "app:streaming-api",
+      "auth": "requireAuth",
+      "allowed_roles": ["role:subscriber_owner"],
+      "policies": ["policy:profile_ownership"],
+      "purpose": "Creates a household profile (max 5 per account) with maturity rank and optional PIN."
+    },
+    {
+      "id": "route:get_billboard",
+      "method": "GET",
+      "path": "/api/v1/catalog/billboard",
+      "owner_app_id": "app:streaming-api",
+      "auth": "requireAuth",
+      "allowed_roles": ["role:subscriber_owner", "role:profile_viewer"],
+      "policies": ["policy:profile_ownership", "policy:maturity_gate"],
+      "purpose": "Returns hero featured title, Continue Watching rail, and maturity-filtered genre rows."
+    },
+    {
+      "id": "route:start_playback",
+      "method": "POST",
+      "path": "/api/v1/playback/session",
+      "owner_app_id": "app:streaming-api",
+      "auth": "requireAuth",
+      "allowed_roles": ["role:subscriber_owner", "role:profile_viewer"],
+      "policies": ["policy:profile_ownership", "policy:maturity_gate", "policy:concurrent_streams"],
+      "purpose": "Acquires L2 Redis stream lease and issues a 2-hour HMAC-signed HLS manifest URL."
+    },
+    {
+      "id": "route:save_progress",
+      "method": "POST",
+      "path": "/api/v1/watch-progress",
+      "owner_app_id": "app:streaming-api",
+      "auth": "requireAuth",
+      "allowed_roles": ["role:subscriber_owner", "role:profile_viewer"],
+      "policies": ["policy:profile_ownership"],
+      "purpose": "15-second heartbeat saving playback progress and refreshing the Redis stream lease."
+    },
+    {
+      "id": "route:studio_publish",
+      "method": "POST",
+      "path": "/api/v1/studio/titles",
+      "owner_app_id": "app:streaming-api",
+      "auth": "requireUserType('admin')",
+      "allowed_roles": ["role:content_admin"],
+      "policies": ["policy:studio_admin_only"],
+      "purpose": "Creates/publishes a movie or series and invalidates catalog HybridCache."
+    }
+  ],
+  "ui_plan": {
+    "navigation": "Flowless Auth Gate -> Profile Switcher (Who's Watching?) -> Maturity-Filtered Home Billboard -> Adaptive HLS Player (or Studio Ingest Console for Content Admins).",
+    "screens": [
+      {
+        "id": "screen:profile_switcher",
+        "name": "Who's Watching? Profile Switcher",
+        "app_id": "app:web-tv",
+        "allowed_roles": ["role:subscriber_owner", "role:profile_viewer"],
+        "consumes_routes": ["route:list_profiles", "route:create_profile"]
+      },
+      {
+        "id": "screen:home_billboard",
+        "name": "Maturity-Filtered Home Billboard & Carousels",
+        "app_id": "app:web-tv",
+        "allowed_roles": ["role:subscriber_owner", "role:profile_viewer"],
+        "consumes_routes": ["route:get_billboard"]
+      },
+      {
+        "id": "screen:adaptive_player",
+        "name": "Fullscreen Adaptive HLS Player",
+        "app_id": "app:web-tv",
+        "allowed_roles": ["role:subscriber_owner", "role:profile_viewer"],
+        "consumes_routes": ["route:start_playback", "route:save_progress"]
+      },
+      {
+        "id": "screen:studio_ingest",
+        "name": "Studio Content Ingest & Publishing Console",
+        "app_id": "app:web-tv",
+        "allowed_roles": ["role:content_admin"],
+        "consumes_routes": ["route:studio_publish"]
+      }
+    ]
+  },
+  "security": {
+    "auth_model": "Flowless Managed Identity with HTTP Bridge Validation (POST {FLOWLESS_URL}/auth/bridge/validate using X-Session-ID and X-Bridge-Secret).",
+    "authorization_rules": [
+      "Derive account_user_id strictly from verified Flowless req.user.id; never trust client body user IDs.",
+      "Verify X-Profile-ID belongs to req.user.id before serving catalog or playback routes.",
+      "Enforce activeProfile.max_maturity_rank >= title.maturity_rank on both catalog queries and playback token generation.",
+      "Enforce active_stream_leases < subscription.max_streams before issuing signed HLS URLs."
+    ],
+    "secret_handling": [
+      "HLS_SIGNING_SECRET and database/cache credentials remain strictly server-side on app:streaming-api (while BRIDGE_VALIDATION_SECRET may be used on backend or in frontend/mobile env vars when client-bridge mode is enabled).",
+      "profiles.pin_hash is stored hashed and redacted from all JSON responses."
+    ]
+  },
+  "build_plan": [
+    "1. Scaffold app:streaming-api (default node-backend or swapped target framework), app:web-tv (nextjs/react), and app:mobile-player (react-native).",
+    "2. Apply PostgreSQL migrations and indexes for subscriptions, profiles, titles, episodes, and watch_history.",
+    "3. Configure Flowless HTTP Bridge Validation middleware and 3-tier HybridCache (L1 LRU + L2 Redis + L3 DB).",
+    "4. Implement policy guards (policy:profile_ownership, policy:maturity_gate, policy:concurrent_streams, policy:studio_admin_only).",
+    "5. Implement the 6 HTTP endpoints in app:streaming-api per 05-api-contracts.md.",
+    "6. Build Profile Switcher, Home Billboard, Adaptive HLS Player, and Studio Ingest screens in app:web-tv.",
+    "7. Build companion Profile Switcher, Billboard, and Adaptive Player screens in app:mobile-player."
+  ],
+  "deployment_plan": {
+    "topology": "Stateless horizontal scaling behind a load balancer with shared PostgreSQL and Redis.",
+    "self_hosting": "Export all repositories + /blueprint folder; run behind any reverse proxy or container orchestrator connected to Flowless."
+  },
+  "decisions": [
+    "ADR-01: Use Flowless X-Session-ID for account identity + X-Profile-ID header verified server-side for household profiles.",
+    "ADR-02: Track concurrent streams via 60s expiring L2 Redis lease keys refreshed every 15s by watch-progress heartbeats.",
+    "ADR-03: Never expose raw storage keys; sign HLS URLs dynamically in POST /api/v1/playback/session.",
+    "ADR-04: Keep domain contracts framework-agnostic so app:streaming-api and app:web-tv can swap frameworks in 03-apps-and-architecture.md."
+  ],
+  "risks": [
+    "Orphaned stream locks on abrupt client disconnect -> Mitigated by 60s Redis lease TTL.",
+    "Transient Redis outage -> Mitigated by HybridCache fallback to L1 LRU + L3 PostgreSQL.",
+    "Client spoofing profile maturity rank -> Mitigated by resolving max_maturity_rank strictly from server-side profile record."
+  ]
+}

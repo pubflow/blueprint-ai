@@ -1,0 +1,27 @@
+{
+  "name": "@pubflow/blueprint-ai",
+  "version": "3.0.0",
+  "description": "Official Pubflow AI Software Architect Skills & Blueprint Templates (Blueprint Bases with Swappable Frameworks in apps, and Multi-Repository Full Packs) for Cursor, Claude Code, Codex, and Pubflow.",
+  "type": "module",
+  "keywords": [
+    "pubflow",
+    "blueprint-ai",
+    "ai-software-architect",
+    "blueprint",
+    "blueprint-templates",
+    "blueprint-base",
+    "full-pack",
+    "agent-skills",
+    "flowless",
+    "flowfull",
+    "pubflow-cli",
+    "cursor",
+    "claude-code"
+  ],
+  "license": "MIT",
+  "files": [
+    "skills",
+    "templates",
+    "README.md"
+  ]
+}

@@ -1,0 +1,30 @@
+{
+  "pack_id": "pack:video-streaming-netflix-full",
+  "template_id": "video-streaming-netflix",
+  "blueprint_standard": "pubflow-blueprint/v3",
+  "title": "StreamVault — Netflix Video Streaming Full Pack",
+  "blueprint_base_path": "../../bases/video-streaming-netflix",
+  "included_repositories": [
+    {
+      "app_id": "app:streaming-api",
+      "role": "backend",
+      "framework": "node-backend",
+      "repo_slug": "pubflow-templates/netflix-streaming-api-node",
+      "port": 3001
+    },
+    {
+      "app_id": "app:web-tv",
+      "role": "web",
+      "framework": "nextjs",
+      "repo_slug": "pubflow-templates/netflix-web-tv-nextjs",
+      "port": 3000
+    },
+    {
+      "app_id": "app:mobile-player",
+      "role": "mobile",
+      "framework": "react-native",
+      "repo_slug": "pubflow-templates/netflix-mobile-expo",
+      "port": 8081
+    }
+  ]
+}
