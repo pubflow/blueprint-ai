@@ -43,9 +43,9 @@ flowchart LR
         A4["POST /api/v1/artist/releases"]
     end
 
-    subgraph DataLayer ["Flowless + HybridCache + Multi-DB (04-data-model.md)"]
+    subgraph DataLayer ["Flowless + Single-Store Cache + Multi-DB (04-data-model.md)"]
         Flowless["Flowless Bridge Validation"]
-        Cache["HybridCache (L1 LRU + L2 Redis Queue & Skip Counters)"]
+        Cache["Single Cache Store (Queue & Skip Counters)"]
         DB[("Multi-DB: users (Flowless Core), artists, albums, tracks, playlists, play_events")]
     end
 
@@ -85,13 +85,13 @@ flowchart LR
 | `role:verified_artist` | `artist` | `authenticated` | `artist:upload_tracks`, `artist:read_royalties` | Verified creator publishing albums/tracks and viewing real-time stream counts. |
 
 ### Active Security Policies ("The AI Policy Counsel")
-- **`policy:tier_bitrate_and_skips`**: Enforced on `POST /api/v1/streams/token`. Grants lossless FLAC URLs and unlimited skips to `role:listener_premium`; enforces max 6 skips/hour in L2 Redis for `role:listener_free`.
+- **`policy:tier_bitrate_and_skips`**: Enforced on `POST /api/v1/streams/token`. Grants lossless FLAC URLs and unlimited skips to `role:listener_premium`; enforces max 6 skips/hour in the active cache store (Redis in multi-instance deployments) for `role:listener_free`.
 - **`policy:playlist_collaborator_acl`**: Enforced on `POST /api/v1/playlists/:id/items`. Allows mutation only if `playlist.owner_id == req.user.id` or `req.user.id IN playlist.collaborator_ids`.
 - **`policy:artist_catalog_ownership`**: Enforced on `POST /api/v1/artist/releases` and track edits. Verifies `artist_profile.user_id == req.user.id`.
 
 ---
 
-## 4. Data Model (`Flowless` `users` Anchor + Multi-DB `/schema`) & 3-Tier HybridCache (`04-data-model.md`)
+## 4. Data Model (`Flowless` `users` Anchor + Multi-DB `/schema`) & Single-Store Cache (`04-data-model.md`)
 
 - **`entity:users` (`origin: flowless_core`)**: Canonical 27-column `Flowless` base table (`id TEXT PRIMARY KEY`, `email` [`sensitive (pii)`], `user_type`, `password_hash` [`hashed (never_return)`], etc. from `pubflow.com/schema`).
 - **`entity:artists`**: `id TEXT PK`, `user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE`, `stage_name TEXT`, `verified BOOLEAN`, `monthly_listeners_cached INTEGER`, `payout_vault_ref TEXT` [`managed (external_vault)`].
@@ -106,7 +106,7 @@ flowchart LR
 
 | Route ID | Method & Path | Owner App | Middleware / Policy | Purpose |
 |---|---|---|---|---|
-| `route:get_mixes` | `GET /api/v1/discover/mixes` | `app:audio-api` | `requireAuth` | Personalized Daily Mixes and top charts cached via HybridCache. |
+| `route:get_mixes` | `GET /api/v1/discover/mixes` | `app:audio-api` | `requireAuth` | Personalized Daily Mixes and top charts cached in the single cache store. |
 | `route:stream_token` | `POST /api/v1/streams/token` | `app:audio-api` | `requireAuth` + `policy:tier_bitrate_and_skips` | Issues signed audio stream URL matching user tier and records 30s royalty threshold. |
 | `route:add_playlist_track` | `POST /api/v1/playlists/:id/items` | `app:audio-api` | `requireAuth` + `policy:playlist_collaborator_acl` | Appends a track to an owned or collaborative playlist. |
 | `route:publish_release` | `POST /api/v1/artist/releases` | `app:audio-api` | `requireUserType("artist")` + `policy:artist_catalog_ownership` | Uploads a new single or album to the catalog. |

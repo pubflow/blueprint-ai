@@ -1,12 +1,13 @@
 {
   "name": "@pubflow/blueprint-ai",
   "version": "3.0.0",
-  "description": "Official Pubflow AI Software Architect Skills & Blueprint Templates (Blueprint Bases with Swappable Frameworks in apps, and Multi-Repository Full Packs) for Cursor, Claude Code, Codex, and Pubflow.",
+  "description": "Apps built on trust. Official Pubflow secure-by-default Agent Skills & Blueprint Templates (Blueprint Bases with Swappable Frameworks, and Multi-Repository Full Packs) for Cursor, Claude Code, Codex, and Pubflow.",
   "type": "module",
   "keywords": [
     "pubflow",
     "blueprint-ai",
-    "ai-software-architect",
+    "secure-by-default",
+    "trust-check",
     "blueprint",
     "blueprint-templates",
     "blueprint-base",

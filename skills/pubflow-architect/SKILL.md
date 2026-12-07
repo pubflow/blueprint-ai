@@ -21,7 +21,7 @@ blueprint/
 ├── 01-vision-and-users.md        # Problem, value proposition, target users & P0/P1/P2 features table
 ├── 02-roles-and-policies.md      # User types (role:*), RBAC/ABAC policies (policy:*) & Flowless boundary
 ├── 03-apps-and-architecture.md   # Apps (app:*), default & swappable frameworks, Full Pack repos & env vars
-├── 04-data-model.md              # Mermaid erDiagram, entities (entity:*), indexes, PII & 3-Tier HybridCache
+├── 04-data-model.md              # Mermaid erDiagram, entities (entity:*), indexes, PII & single-store cache rules
 ├── 05-api-contracts.md           # Endpoints (route:*), auth middlewares, allowed roles, payloads & errors
 ├── 06-ui-screens-and-flows.md    # Mermaid screen graph, screens (screen:*), states & consumed routes
 ├── 07-build-and-deploy.md        # Step-by-step build sequence, ADRs & risk mitigations
@@ -91,13 +91,14 @@ Whenever you design or update `04-data-model.md` (or when the user invokes `/sch
    - `Notes`: Domain purpose and validation rules.
 3. **Emit Ready-to-Run `schema.sql`**:
    - In Section 5 of `04-data-model.md` (and in `docs/schema.sql` or `migrations/0001_init.sql` when generating code), output the complete idempotent SQL migration (`CREATE TABLE IF NOT EXISTS ...` + `FOREIGN KEY (...) REFERENCES ...` + `CREATE INDEX IF NOT EXISTS ...`).
+   - If the user mentions Supabase: do not emit RLS policies, do not target `auth.users`, and do not add an OIDC path. A Supabase database is Postgres reached by a normal connection string. See `docs/v4/SUPABASE_PHASE_1.md` in the NTSD repo.
 
 ---
 
 ## 5. Architectural Audit Checklist Before Completing Any Task
 
 Before reporting a feature or build as complete, verify:
-- [ ] Does `/blueprint/` contain all 8 Markdown files (`BLUEPRINT.md` + `01` through `07`) and `.blueprint.ir.json`?
+- [ ] Does `/blueprint/` contain all 9 files (8 Markdown files — `BLUEPRINT.md` + `01` through `07` — plus `.blueprint.ir.json`)?
 - [ ] Does `04-data-model.md` include the canonical `Flowless` `users` table (`entity:users`), explicit `References (FK)` and `Security` columns, and a ready-to-run Multi-DB `schema.sql` migration?
 - [ ] Does every mutating API endpoint (`POST`, `PUT`, `PATCH`, `DELETE`) enforce the middleware and policy specified in `02-roles-and-policies.md`?
 - [ ] If the user swapped a framework in `03-apps-and-architecture.md`, does the generated backend/frontend still honor the exact route paths and payloads in `05-api-contracts.md`?

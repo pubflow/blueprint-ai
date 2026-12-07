@@ -11,7 +11,7 @@ This `Blueprint Base` defines three coordinated application surfaces. Each surfa
 
 | App ID | Name | Surface Role | Default Framework (`app_type`) | Swappable Frameworks (Swap & Generate from Base) | Full Pack Pre-Built Repo (`full_pack_repo`) | Core Responsibility |
 |---|---|---|---|---|---|---|
-| `app:streaming-api` | **Catalog & Playback API** | `backend` | `node-backend` *(Node.js + TypeScript + Hono)* | `node-backend`, `go-backend`, `python-backend`, `rust-backend`, `elixir-backend` | `pubflow-templates/netflix-streaming-api-node` | Validates `Flowless` sessions via HTTP Bridge Validation, enforces maturity & concurrent stream policies, manages 3-tier `HybridCache`, and signs HLS playback URLs. |
+| `app:streaming-api` | **Catalog & Playback API** | `backend` | `node-backend` *(Node.js + TypeScript + Hono)* | `node-backend`, `go-backend`, `python-backend`, `rust-backend`, `elixir-backend` | `pubflow-templates/netflix-streaming-api-node` | Validates `Flowless` sessions via HTTP Bridge Validation, enforces maturity & concurrent stream policies, manages the single-store cache (Redis or local LRU), and signs HLS playback URLs. |
 | `app:web-tv` | **Web & Smart TV Portal** | `web` | `nextjs` *(Next.js App Router + Tailwind + HLS.js)* | `nextjs`, `react` | `pubflow-templates/netflix-web-tv-nextjs` | Household profile switcher, auto-playing hero billboard, adaptive HLS video player, and Studio Admin ingest console. |
 | `app:mobile-player` | **Mobile Companion App** | `mobile` | `react-native` *(Expo + NativeWind + expo-av)* | `react-native` | `pubflow-templates/netflix-mobile-expo` | Mobile catalog browsing, picture-in-picture HLS playback, 15s progress heartbeats, and offline downloads queue. |
 
@@ -33,15 +33,15 @@ Because the Pubflow Trust Layer (`POST {FLOWLESS_URL}/auth/bridge/validate`), da
 ```mermaid
 flowchart TD
     Clients["app:web-tv (Next.js/React) & app:mobile-player (Expo)"] --> LB["Load Balancer (Stateless HTTP Routing)"]
-    LB --> API1["app:streaming-api (Instance 1)\n+ L1 In-Memory LRU (15s TTL)"]
-    LB --> API2["app:streaming-api (Instance 2)\n+ L1 In-Memory LRU (15s TTL)"]
+    LB --> API1["app:streaming-api (Instance 1)"]
+    LB --> API2["app:streaming-api (Instance 2)"]
     API1 & API2 -->|"POST /auth/bridge/validate"| Flowless["Flowless Managed Identity"]
-    API1 & API2 -->|"L2 Shared Cache & Stream Locks"| Redis[("Redis (L2 Distributed Cache)")]
-    API1 & API2 -->|"L3 Source of Truth"| Postgres[("PostgreSQL (L3 Database)")]
+    API1 & API2 -->|"Single shared cache & stream locks"| Redis[("Redis (REDIS_URL set)")]
+    API1 & API2 -->|"Source of truth"| Postgres[("PostgreSQL")]
 ```
 
 - **Stateless Application Tier**: Neither `app:streaming-api` nor `app:web-tv` stores durable state or sole-source session locks in local memory. Any user request can hit Instance 1 on request A and Instance 2 on request B.
-- **3-Tier `HybridCache` Resilience**: If Redis experiences a transient outage, `app:streaming-api` logs a degraded-mode warning and falls back to local L1 LRU + L3 PostgreSQL so streaming does not halt.
+- **Single-Store Cache Resilience** (`pubflow-performance-cache`): Multi-instance deployments run in Redis mode (one shared store). If Redis errors on a request, `app:streaming-api` logs a warning and reads from PostgreSQL for that call — it does not switch on a parallel local LRU. Single-instance deployments without `REDIS_URL` use a process-local LRU only.
 
 ---
 

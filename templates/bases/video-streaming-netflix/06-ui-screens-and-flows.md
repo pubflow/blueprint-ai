@@ -66,7 +66,7 @@ flowchart LR
   - `StreamLimitBlockedModal`: Dedicated modal rendered when `route:start_playback` returns `429 STREAM_LIMIT_REACHED`, displaying the plan's `maxStreams` limit and an upgrade CTA.
   - `NextEpisodeCountdown`: Appears when playback reaches `>= 92%` of episode duration.
 - **Required UI States**:
-  - `loading`: Buffering spinner while acquiring the L2 Redis stream lease and signed HLS manifest.
+  - `loading`: Buffering spinner while acquiring the Redis stream lease and signed HLS manifest.
   - `error`: Explicit handling for `403 MATURITY_RESTRICTED` and `429 STREAM_LIMIT_REACHED`.
 
 ---
@@ -79,7 +79,7 @@ flowchart LR
 - **Core UI Components**:
   - `TitleIngestForm`: Inputs for `title`, `slug`, `synopsis`, `content_type` (`movie|series`), `maturity_rank` (`10|20|30|40`), `hero_backdrop_url`, `poster_url`, and `hls_master_key`.
   - `EpisodeManagerTable`: Season/episode builder for series titles.
-  - `PublishToggleBar`: Publishes the title and triggers immediate `HybridCache` invalidation.
+  - `PublishToggleBar`: Publishes the title and triggers immediate catalog cache invalidation.
 - **Required UI States**:
   - `loading`: Submission progress indicator.
   - `error`: Redirects non-admin users immediately on `403 INSUFFICIENT_STUDIO_PRIVILEGES`.

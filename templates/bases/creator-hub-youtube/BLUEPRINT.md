@@ -43,9 +43,9 @@ flowchart LR
         V4["DELETE /api/v1/comments/:id"]
     end
 
-    subgraph DataLayer ["Flowless + HybridCache + Multi-DB (04-data-model.md)"]
+    subgraph DataLayer ["Flowless + Single-Store Cache + Multi-DB (04-data-model.md)"]
         Flowless["Flowless Bridge Validation"]
-        Cache["HybridCache (L1/L2 View Counters & Rate Limits)"]
+        Cache["Single Cache Store (View Counters & Rate Limits)"]
         DB[("Multi-DB: users (Flowless Core), channels, videos, comments, subscriptions")]
     end
 
@@ -86,7 +86,7 @@ flowchart LR
 ### Active Security Policies ("The AI Policy Counsel")
 - **`policy:video_visibility_acl`**: Enforced on `GET /api/v1/videos/:id`. Public and unlisted videos are viewable by anyone with the ID; `private` videos require `video.channel_owner_id == req.user.id`.
 - **`policy:delegated_comment_moderation`**: Enforced on `DELETE /api/v1/comments/:id`. Permits deletion if actor is the comment author, the channel owner, or listed in `channel.moderator_user_ids`.
-- **`policy:comment_rate_limit`**: Enforced on `POST /api/v1/videos/:id/comments`. Limits each `user.id` to max 10 comments/minute via L2 Redis sliding window.
+- **`policy:comment_rate_limit`**: Enforced on `POST /api/v1/videos/:id/comments`. Limits each `user.id` to max 10 comments/minute via a Redis sliding window (in-process token bucket when `REDIS_URL` is absent).
 
 ---
 

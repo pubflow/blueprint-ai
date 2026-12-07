@@ -13,7 +13,7 @@ schema_version: "2026-10-14"
 
 > **Blueprint Template**: `video-streaming-netflix` (`templates/bases/video-streaming-netflix/`)  
 > **Goal**: Deliver adaptive HLS video streaming across Web TV and Mobile with household profiles, parental maturity gates, concurrent stream enforcement, and studio content ingestion.  
-> **Summary**: Coordinated Catalog & Playback API (`app:streaming-api`), Web & Smart TV Portal (`app:web-tv`), and Mobile Companion App (`app:mobile-player`) sharing `Flowless` managed identity and a 3-tier `HybridCache` (L1 LRU + L2 Redis + L3 PostgreSQL).
+> **Summary**: Coordinated Catalog & Playback API (`app:streaming-api`), Web & Smart TV Portal (`app:web-tv`), and Mobile Companion App (`app:mobile-player`) sharing `Flowless` managed identity and a single-store cache (Redis when `REDIS_URL` is set, otherwise local LRU) in front of PostgreSQL.
 
 ---
 
@@ -54,10 +54,10 @@ flowchart LR
         R5["route:studio_publish\nPOST /api/v1/studio/titles"]
     end
 
-    subgraph TrustAndData ["Flowless Trust + 3-Tier HybridCache + Multi-DB (04-data-model.md)"]
+    subgraph TrustAndData ["Flowless Trust + Single-Store Cache + Multi-DB (04-data-model.md)"]
         Flowless["Flowless Identity\nPOST /auth/bridge/validate"]
-        Cache["3-Tier HybridCache\nL1 LRU (15s) -> L2 Redis (300s + Stream Locks)"]
-        DB[("L3 Database (LibSQL / D1 / PG / MySQL / Cockroach)\nusers (Flowless Core), subscriptions, profiles, titles, episodes, watch_history")]
+        Cache["Single Cache Store\nRedis if REDIS_URL, else local LRU (Stream Locks need Redis)"]
+        DB[("Database (LibSQL / D1 / PG / MySQL / Cockroach)\nusers (Flowless Core), subscriptions, profiles, titles, episodes, watch_history")]
     end
 
     RSub --> SProfiles & SBillboard & SPlayer
@@ -84,7 +84,7 @@ flowchart LR
 | **[`01-vision-and-users.md`](./01-vision-and-users.md)** | Product Brief, Personas, Discovery & Features (`P0`–`P2`) | `feat:household_profiles`, `feat:adaptive_hls_player`, `feat:concurrent_stream_guard`, `feat:continue_watching`, `feat:studio_ingest` |
 | **[`02-roles-and-policies.md`](./02-roles-and-policies.md)** | User Roles (`user_types`), Security Policies, ABAC & `Flowless` Bridge Contract | `role:subscriber_owner`, `role:profile_viewer`, `role:content_admin`, `policy:maturity_gate`, `policy:concurrent_streams`, `policy:profile_ownership`, `policy:studio_admin_only` |
 | **[`03-apps-and-architecture.md`](./03-apps-and-architecture.md)** | Applications, Swappable Frameworks, Stateless Topology & Env Vars | `app:streaming-api`, `app:web-tv`, `app:mobile-player` |
-| **[`04-data-model.md`](./04-data-model.md)** | ER Diagram, `Flowless` `users` Anchor, 7-Column SQL-Migrator Tables (`References (FK)` + `Security`), `/schema` Multi-DB Migration & 3-Tier `HybridCache` | `entity:users`, `entity:subscriptions`, `entity:profiles`, `entity:titles`, `entity:episodes`, `entity:watch_history` |
+| **[`04-data-model.md`](./04-data-model.md)** | ER Diagram, `Flowless` `users` Anchor, 7-Column SQL-Migrator Tables (`References (FK)` + `Security`), `/schema` Multi-DB Migration & Single-Store Cache | `entity:users`, `entity:subscriptions`, `entity:profiles`, `entity:titles`, `entity:episodes`, `entity:watch_history` |
 | **[`05-api-contracts.md`](./05-api-contracts.md)** | HTTP Endpoints, Middlewares, Request/Response Schemas & Error Codes | `route:get_billboard`, `route:create_profile`, `route:start_playback`, `route:save_progress`, `route:studio_publish` |
 | **[`06-ui-screens-and-flows.md`](./06-ui-screens-and-flows.md)** | Screen Navigation Graph, Components, UI States & Consumed Routes | `screen:profile_switcher`, `screen:home_billboard`, `screen:adaptive_player`, `screen:studio_ingest` |
 | **[`07-build-and-deploy.md`](./07-build-and-deploy.md)** | Deterministic Build Order, ADRs, Risk Register & Self-Hosting Checklist | Build Steps `1`–`7`, ADRs `ADR-01`–`ADR-04` |

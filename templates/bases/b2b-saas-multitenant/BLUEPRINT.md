@@ -44,9 +44,9 @@ flowchart LR
         B4["GET /api/v1/orgs/:orgId/audit-logs"]
     end
 
-    subgraph DataLayer ["Flowless + HybridCache + Multi-DB (04-data-model.md)"]
+    subgraph DataLayer ["Flowless + Single-Store Cache + Multi-DB (04-data-model.md)"]
         Flowless["Flowless Bridge Validation"]
-        Cache["HybridCache (Tenant Membership L1/L2 Cache)"]
+        Cache["Single Cache Store (Tenant Membership)"]
         DB[("Multi-DB: users (Flowless Core), organizations, memberships, work_orders, audit_logs")]
     end
 
@@ -86,7 +86,7 @@ flowchart LR
 | `role:compliance_auditor` | `auditor` | `authenticated` | `orders:read_all`, `audit:read` | Read-only compliance role with zero mutation permissions. |
 
 ### Active Security Policies ("The AI Policy Counsel")
-- **`policy:strict_tenant_isolation`**: Enforced on every `/api/v1/orgs/:orgId/*` route. Verifies active membership in `memberships(org_id, user_id)` (cached in HybridCache L1 `15s` / L2 `120s`) and scopes every SQL query by `WHERE org_id = $1`.
+- **`policy:strict_tenant_isolation`**: Enforced on every `/api/v1/orgs/:orgId/*` route. Verifies active membership in `memberships(org_id, user_id)` (cached `15s` in the single active cache store) and scopes every SQL query by `WHERE org_id = $1`.
 - **`policy:assigned_technician_only`**: Enforced on `PATCH /api/v1/orgs/:orgId/work-orders/:id/status`. If actor has `role:field_member`, requires `work_order.assigned_to_user_id == req.user.id`.
 - **`policy:immutable_audit_trail`**: Every state transition inserts an append-only row into `entity:audit_logs` inside the same database transaction.
 

@@ -1,4 +1,4 @@
-# 04 — Data Model, `Flowless` `users` Anchor, Multi-DB SQL Migrator (`/schema`) & 3-Tier `HybridCache` (`video-streaming-netflix`)
+# 04 — Data Model, `Flowless` `users` Anchor, Multi-DB SQL Migrator (`/schema`) & Single-Store Cache (`video-streaming-netflix`)
 
 > **Maps to `ir_json`**: `database_schema` (`sql_dialects`, `entities`, `relations`, `indexes`, `policies`), `architecture.cache_strategy`  
 > **Enforced via Skills**: `pubflow-architect` + `pubflow-ecosystem` + `pubflow-performance-cache` + `pubflow-security-and-policies`  
@@ -242,14 +242,16 @@ Per-profile playback progress for *"Continue Watching"* rows.
 
 ---
 
-## 4. 3-Tier `HybridCache` Strategy (`architecture.cache_strategy`)
+## 4. Cache Strategy — One Store (`architecture.cache_strategy`, `pubflow-performance-cache`)
 
-| Cache Key Pattern | L1 In-Memory LRU TTL | L2 Redis TTL | L3 Fallback & Invalidation Rule |
-|---|---|---|---|
-| `session:{sha256(sessionId)}` | `15,000 ms` (`15s`) | `120 sec` (`2m`) | Populated on `Flowless` Bridge Validation; invalidated on logout. |
-| `catalog:billboard:rank:{maturity_rank}` | `15,000 ms` (`15s`) | `300 sec` (`5m`) | Shared across all profiles with the same `max_maturity_rank`. Invalidated when `route:studio_publish` publishes or updates a title. |
-| `profile:{account_user_id}:{profile_id}` | `10,000 ms` (`10s`) | `180 sec` (`3m`) | Caches verified profile ownership & `max_maturity_rank`. Invalidated on profile update. |
-| `stream_lease:{account_user_id}:{lease_id}` | *Bypassed (L2/L3 only)* | `60 sec` (`1m` sliding) | Renewed every `15s` by `route:save_progress`. If Redis is unreachable, falls back to counting recent `watch_history.updated_at` in L3 Database. |
+Exactly **one** cache store is chosen at startup: **Redis** when `REDIS_URL` is set, otherwise a **process-local LRU**. Never both at once. The database is always the source of truth; on a miss, load from the database and write into the same single store.
+
+| Cache Key Pattern | TTL (active store) | Invalidation & Fallback Rule |
+|---|---|---|
+| `session:{sha256(sessionId)}` | `15 sec` | Populated on `Flowless` Bridge Validation; deleted from the active store on logout or role change. |
+| `catalog:billboard:rank:{maturity_rank}` | `300 sec` (`5m`) | Shared across all profiles with the same `max_maturity_rank`. Invalidated when `route:studio_publish` publishes or updates a title. |
+| `profile:{account_user_id}:{profile_id}` | `180 sec` (`3m`) | Caches verified profile ownership & `max_maturity_rank`. Invalidated on profile update. |
+| `stream_lease:{account_user_id}:{lease_id}` | `60 sec` (sliding) | **Requires Redis mode** for multi-instance deployments (shared counters). Renewed every `15s` by `route:save_progress`. On a Redis error, count recent `watch_history.updated_at` in the database for that request. In local LRU mode (single instance only), leases are per-process. |
 
 ---
 

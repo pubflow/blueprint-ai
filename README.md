@@ -1,18 +1,20 @@
-# `@pubflow/blueprint-ai` — AI Software Architect Skills & `Blueprint Templates`
+# `@pubflow/blueprint-ai` — Make your coding agent build apps built on trust
 
-> **The AI Software Architect — and the architectural law for every coding agent.**  
+> **Apps built on trust.** Secure-by-default skills and `Blueprint Templates` that make Cursor, Claude Code, and Codex plan first and get login, roles, and permissions right.  
 > Official repository for **Pubflow Modular AI Agent Skills (`skills/`)** and **`Blueprint Templates` (`templates/bases/` & `templates/full-packs/`)** for `Cursor`, `Claude Code`, `Codex`, and **Pubflow Platform**.
 
 ---
 
 ## 1. Why `@pubflow/blueprint-ai` Exists
 
-AI coding tools (`Cursor`, `Claude Code`, `Codex`, and browser builders) can generate individual files rapidly, but without a software architect they improvise authentication, scatter permissions, invent incompatible database tables, and break contracts between Web, Mobile, and Backend applications.
+Most apps are built with AI now, and most AI-built apps ship with broken security: open databases, missing permissions, admin routes anyone can call. AI coding tools (`Cursor`, `Claude Code`, `Codex`, and browser builders) generate files fast, but without a plan they improvise authentication, scatter permissions, invent incompatible database tables, and break contracts between Web, Mobile, and Backend applications.
+
+These skills give your agent an **AI architect role**: plan the app first (`/blueprint`), then build it secure by default — with one login that can power any number of apps, on most databases, in any language.
 
 `@pubflow/blueprint-ai` equips any developer or AI coding agent with two unified capabilities:
 
 1. **Modular AI Agent Skills (`skills/`)**:
-   - Instead of stuffing thousands of lines into a single prompt that overflows an LLM's context window, `@pubflow/blueprint-ai` provides **4 focused Agent Skills** that any coding agent can load on demand:
+   - Instead of stuffing thousands of lines into a single prompt that overflows an LLM's context window, `@pubflow/blueprint-ai` provides **4 focused Agent Skills** (plus the draft `pubflow-trust-check` audit skill) that any coding agent can load on demand:
      - **`pubflow-architect`**: Designs, validates, and enforces `/blueprint/*.md` (`BLUEPRINT.md` + `01` through `07`), swaps frameworks in `03-apps-and-architecture.md`, and generates multi-dialect SQL migrations (`/schema`).
      - **`pubflow-ecosystem`**: Teaches agents the complete Pubflow Ecosystem (`Flowless` Auth & Module Hub at `pubflow.com/modules`, canonical `users` & module schemas at `pubflow.com/schema`, the `pubflow` / `pbfl` CLI at `pubflow.com/cli`, `Flowfull Clients` & UI adapters like `@pubflow/react` for React/Next.js and `@pubflow/react-native`, and `Starter Kits` at `pubflow.com/library`).
      - **`pubflow-security-and-policies`**: Acts as the AI Security & Policy Counsel — translating `02-roles-and-policies.md` into route middlewares (`public`, `optionalAuth`, `requireAuth`, `requireUserType`, `requirePermission`), ABAC ownership checks, and 5-tier column security (`standard`, `sensitive (pii)`, `hashed (never_return)`, `encrypted (server_only)`, `managed (external_vault)`).
@@ -89,7 +91,7 @@ flowchart TD
 
 ## 5. Install the Skills
 
-Installing `pubflow/blueprint-ai` copies **all 4 skills**. You do not pick one at install time unless you pass `--skill`.
+Installing `pubflow/blueprint-ai` copies **all skills** (4 core + draft `pubflow-trust-check`). You do not pick one at install time unless you pass `--skill`.
 
 ### skills.sh
 
@@ -119,11 +121,11 @@ In the Claude Code chat, add this marketplace (this is the Pubflow repo, not Imp
 /plugin marketplace add pubflow/blueprint-ai
 ```
 
-Open `/plugin`, choose Discover, and install **blueprint-ai**. That one plugin installs all 4 skills from `skills/`. Reload Claude Code.
+Open `/plugin`, choose Discover, and install **blueprint-ai**. That one plugin installs every skill in `skills/`. Reload Claude Code.
 
 ### What gets installed vs what the agent reads
 
-The install puts all 4 skill folders on disk. On each message the agent does not read all 4 files. Each `SKILL.md` starts with a short `description`. Cursor and Claude Code show the model those summaries, and the model opens the full file only when your request matches (design a blueprint, wire Flowless, lock down a route, or add cache).
+The install puts all skill folders on disk. On each message the agent does not read every file. Each `SKILL.md` starts with a short `description`. Cursor and Claude Code show the model those summaries, and the model opens the full file only when your request matches (design a blueprint, wire Flowless, lock down a route, add cache, or run a Trust Check).
 
 You can also force one skill with a slash command:
 
@@ -133,6 +135,7 @@ You can also force one skill with a slash command:
 | `/pubflow-ecosystem` | Wire Flowless, modules, the `pubflow` / `pbfl` CLI, or a Flowfull client. |
 | `/pubflow-security-and-policies` | Turn roles into middlewares, ownership checks, and the 5-level `Security` column. |
 | `/pubflow-performance-cache` | Add cache or rate limits. Redis if `REDIS_URL` is set, local LRU if it is not. Never both. |
+| `/pubflow-trust-check` | Audit an existing app (draft): is it safe for your users? |
 
 `/pubflow init` is the **CLI** (`npx pubflow init`), not a skill. Do not use it to load these skills.
 
@@ -144,6 +147,7 @@ You can also force one skill with a slash command:
 | `pubflow-ecosystem` | Wiring Pubflow into an app | `Flowless` auth and modules (`two_factor`, `blog`, `post-types`, `onboarding`), the `pubflow` / `pbfl` CLI, `Flowfull` clients (`@pubflow/react` for React and Next.js, `@pubflow/react-native`, language SDKs), and starter kits. |
 | `pubflow-security-and-policies` | Locking down routes and data | Route middlewares (`public`, `optionalAuth`, `requireAuth`, `requireUserType`, `requirePermission`), ABAC ownership checks, and the 5-level `Security` column. |
 | `pubflow-performance-cache` | Adding cache or rate limits | **One cache store:** Redis when `REDIS_URL` is set, local LRU when it is not. Never both at the same time. |
+| `pubflow-trust-check` *(draft)* | "Is my app safe to launch?" | Read-only audit of any AI-built app: auth, permissions, data exposure, secrets. Severity-ranked report + "Fix it with Pubflow" plan. |
 
 ### Copy by hand
 

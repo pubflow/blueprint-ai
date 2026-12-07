@@ -6,7 +6,7 @@
   "available_modes": ["blueprint_base", "full_pack"],
   "title": "StreamVault — Multi-Profile Video Streaming Platform (Netflix Archetype)",
   "goal": "Deliver adaptive HLS video streaming across Web TV and Mobile with household profiles, parental maturity gates, concurrent stream enforcement, and studio content ingestion.",
-  "summary": "Coordinated Catalog & Playback API, Web & Smart TV Portal, and Mobile Companion App sharing Flowless managed identity and a 3-tier HybridCache (L1 LRU + L2 Redis + L3 PostgreSQL).",
+  "summary": "Coordinated Catalog & Playback API, Web & Smart TV Portal, and Mobile Companion App sharing Flowless managed identity and a single-store cache (Redis when REDIS_URL is set, otherwise local LRU) in front of PostgreSQL.",
   "scope": "project",
   "depth": "detailed",
   "primary_app_type": "native",
@@ -17,9 +17,9 @@
       "Household Profile Viewers (Adults & Kids)",
       "Studio Content Admins"
     ],
-    "value_proposition": "Household profile isolation, maturity-gated catalog discovery, L2 Redis concurrent stream enforcement, and cross-device Continue Watching sync.",
+    "value_proposition": "Household profile isolation, maturity-gated catalog discovery, Redis concurrent stream enforcement, and cross-device Continue Watching sync.",
     "success_metrics": [
-      "Catalog Billboard P95 latency < 50ms via 3-tier HybridCache",
+      "Catalog Billboard P95 latency < 50ms via the single-store cache",
       "Playback Session authorization P95 < 120ms",
       "Zero unsigned HLS manifest URLs exposed to clients"
     ]
@@ -119,7 +119,7 @@
       "id": "feat:concurrent_stream_guard",
       "name": "Signed HLS Playback & Concurrent Stream Guard",
       "priority": "P0",
-      "description": "Acquires L2 Redis stream lease and issues short-lived HMAC-signed HLS manifest URLs.",
+      "description": "Acquires Redis stream lease and issues short-lived HMAC-signed HLS manifest URLs.",
       "roles": ["role:subscriber_owner", "role:profile_viewer"]
     },
     {
@@ -133,7 +133,7 @@
       "id": "feat:studio_ingest",
       "name": "Studio Title & Episode Publishing Console",
       "priority": "P1",
-      "description": "Admin console for ingesting titles/episodes and invalidating catalog HybridCache.",
+      "description": "Admin console for ingesting titles/episodes and invalidating the catalog cache.",
       "roles": ["role:content_admin"]
     }
   ],
@@ -151,8 +151,8 @@
         "rust-backend",
         "elixir-backend"
       ],
-      "stack": "Node.js + TypeScript + Hono + PostgreSQL + Redis HybridCache (or swapped target framework)",
-      "responsibility": "Validates Flowless sessions via Bridge Validation, enforces maturity and concurrent stream policies, manages 3-tier HybridCache, and signs HLS URLs.",
+      "stack": "Node.js + TypeScript + Hono + PostgreSQL + Redis cache (or swapped target framework)",
+      "responsibility": "Validates Flowless sessions via Bridge Validation, enforces maturity and concurrent stream policies, manages the single-store cache, and signs HLS URLs.",
       "full_pack_repo": "pubflow-templates/netflix-streaming-api-node"
     },
     {
@@ -201,13 +201,14 @@
     ]
   },
   "architecture": {
-    "overview": "Stateless application tier behind a load balancer. Flowless owns identity and sessions; Catalog & Playback API validates X-Session-ID via HTTP Bridge Validation and coordinates catalog caching and active stream leases through a 3-tier HybridCache (L1 LRU -> L2 Redis -> L3 PostgreSQL).",
+    "overview": "Stateless application tier behind a load balancer. Flowless owns identity and sessions; Catalog & Playback API validates X-Session-ID via HTTP Bridge Validation and coordinates catalog caching and active stream leases through a single Redis cache store (local LRU only on single-instance deployments without REDIS_URL); PostgreSQL is the source of truth.",
     "trust_boundary": "Web and mobile clients hold only an opaque Flowless sessionId and active X-Profile-ID. X-Bridge-Secret and HLS_SIGNING_SECRET remain strictly on the backend.",
     "cache_strategy": {
-      "pattern": "3-tier-hybrid-cache",
-      "l1_memory_ttl_ms": 15000,
-      "l2_redis_ttl_sec": 300,
-      "fallback_mode": "degrade_to_l1_and_db_on_redis_outage"
+      "pattern": "single-store-cache",
+      "store": "redis_if_REDIS_URL_else_local_lru",
+      "default_ttl_sec": 300,
+      "session_ttl_sec": 15,
+      "fallback_mode": "read_db_on_redis_error_no_parallel_lru"
     }
   },
   "database_schema": {
@@ -403,7 +404,7 @@
       "auth": "requireAuth",
       "allowed_roles": ["role:subscriber_owner", "role:profile_viewer"],
       "policies": ["policy:profile_ownership", "policy:maturity_gate", "policy:concurrent_streams"],
-      "purpose": "Acquires L2 Redis stream lease and issues a 2-hour HMAC-signed HLS manifest URL."
+      "purpose": "Acquires Redis stream lease and issues a 2-hour HMAC-signed HLS manifest URL."
     },
     {
       "id": "route:save_progress",
@@ -423,7 +424,7 @@
       "auth": "requireUserType('admin')",
       "allowed_roles": ["role:content_admin"],
       "policies": ["policy:studio_admin_only"],
-      "purpose": "Creates/publishes a movie or series and invalidates catalog HybridCache."
+      "purpose": "Creates/publishes a movie or series and invalidates the catalog cache."
     }
   ],
   "ui_plan": {
@@ -468,14 +469,14 @@
       "Enforce active_stream_leases < subscription.max_streams before issuing signed HLS URLs."
     ],
     "secret_handling": [
-      "HLS_SIGNING_SECRET and database/cache credentials remain strictly server-side on app:streaming-api (while BRIDGE_VALIDATION_SECRET may be used on backend or in frontend/mobile env vars when client-bridge mode is enabled).",
+      "HLS_SIGNING_SECRET and database/cache credentials remain strictly server-side on app:streaming-api (BRIDGE_VALIDATION_SECRET may also appear in frontend/mobile env vars as an additional client-side layer, not the security boundary; access is decided by the validated session and server-side policies. Recommended: a distinct client value such as *_PUBLIC_BRIDGE_KEY and a server-only BRIDGE_VALIDATION_SECRET).",
       "profiles.pin_hash is stored hashed and redacted from all JSON responses."
     ]
   },
   "build_plan": [
     "1. Scaffold app:streaming-api (default node-backend or swapped target framework), app:web-tv (nextjs/react), and app:mobile-player (react-native).",
     "2. Apply PostgreSQL migrations and indexes for subscriptions, profiles, titles, episodes, and watch_history.",
-    "3. Configure Flowless HTTP Bridge Validation middleware and 3-tier HybridCache (L1 LRU + L2 Redis + L3 DB).",
+    "3. Configure Flowless HTTP Bridge Validation middleware and the single-store cache (Redis if REDIS_URL is set, else local LRU).",
     "4. Implement policy guards (policy:profile_ownership, policy:maturity_gate, policy:concurrent_streams, policy:studio_admin_only).",
     "5. Implement the 6 HTTP endpoints in app:streaming-api per 05-api-contracts.md.",
     "6. Build Profile Switcher, Home Billboard, Adaptive HLS Player, and Studio Ingest screens in app:web-tv.",
@@ -487,13 +488,13 @@
   },
   "decisions": [
     "ADR-01: Use Flowless X-Session-ID for account identity + X-Profile-ID header verified server-side for household profiles.",
-    "ADR-02: Track concurrent streams via 60s expiring L2 Redis lease keys refreshed every 15s by watch-progress heartbeats.",
+    "ADR-02: Track concurrent streams via 60s expiring Redis lease keys refreshed every 15s by watch-progress heartbeats.",
     "ADR-03: Never expose raw storage keys; sign HLS URLs dynamically in POST /api/v1/playback/session.",
     "ADR-04: Keep domain contracts framework-agnostic so app:streaming-api and app:web-tv can swap frameworks in 03-apps-and-architecture.md."
   ],
   "risks": [
     "Orphaned stream locks on abrupt client disconnect -> Mitigated by 60s Redis lease TTL.",
-    "Transient Redis outage -> Mitigated by HybridCache fallback to L1 LRU + L3 PostgreSQL.",
+    "Transient Redis outage -> Mitigated by reading from PostgreSQL for the affected requests (no parallel local LRU).",
     "Client spoofing profile maturity rank -> Mitigated by resolving max_maturity_rank strictly from server-side profile record."
   ]
 }

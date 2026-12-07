@@ -8,11 +8,11 @@
 ## Included Pre-Built Repositories
 
 1. **`app:streaming-api` (`pubflow-templates/netflix-streaming-api-node`)**:
-   - **Stack**: Node.js + TypeScript + Hono + PostgreSQL + 3-Tier `HybridCache` (L1 LRU + L2 Redis + L3 DB).
+   - **Stack**: Node.js + TypeScript + Hono + PostgreSQL + single-store Redis cache (local LRU only when `REDIS_URL` is absent).
    - **Pre-Built Modules**:
      - `Flowless` HTTP Bridge Validation middleware (`POST /auth/bridge/validate`).
      - Household profile resolver (`X-Profile-ID`) and Argon2 PIN verification.
-     - Maturity gate (`policy:maturity_gate`) and L2 Redis concurrent stream lease manager (`policy:concurrent_streams`).
+     - Maturity gate (`policy:maturity_gate`) and Redis concurrent stream lease manager (`policy:concurrent_streams`).
      - HMAC-SHA256 signed HLS manifest URL generator and 15s watch-progress heartbeat endpoint.
 2. **`app:web-tv` (`pubflow-templates/netflix-web-tv-nextjs`)**:
    - **Stack**: Next.js App Router + Tailwind CSS + `hls.js`.

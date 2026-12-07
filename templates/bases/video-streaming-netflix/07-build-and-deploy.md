@@ -15,11 +15,11 @@ Whether generating from this `Blueprint Base` (using the default frameworks or a
 2. **Step 2 — Database Schema & Indexes (`04-data-model.md`)**:
    - Create migrations for `subscriptions`, `profiles`, `titles`, `episodes`, and `watch_history` along with all 5 performance indexes.
    - Seed initial sample catalog titles across maturity ranks (`10 = G`, `20 = PG`, `30 = PG-13`, `40 = TV-MA`).
-3. **Step 3 — `Flowless` Bridge Validation & 3-Tier `HybridCache` (`02` & `04`)**:
-   - Implement `HybridCache` (L1 LRU `15s` $\rightarrow$ L2 Redis `300s` $\rightarrow$ L3 PostgreSQL with degraded fallback).
+3. **Step 3 — `Flowless` Bridge Validation & Single-Store Cache (`02` & `04`)**:
+   - Implement the single-store cache from `pubflow-performance-cache`: Redis when `REDIS_URL` is set (required for multi-instance stream leases), otherwise local LRU. PostgreSQL stays the source of truth; on a Redis error, read from the database for that request.
    - Implement `requireAuth`, `requireUserType`, and `resolveHouseholdProfile` (`X-Profile-ID` scoped by `account_user_id = req.user.id`).
 4. **Step 4 — Security Policy Guards (`02-roles-and-policies.md`)**:
-   - Implement `policy:profile_ownership`, `policy:maturity_gate`, `policy:concurrent_streams` (L2 Redis lease keys `stream_lease:{account_user_id}:{lease_id}` with `60s` TTL), and `policy:studio_admin_only`.
+   - Implement `policy:profile_ownership`, `policy:maturity_gate`, `policy:concurrent_streams` (Redis lease keys `stream_lease:{account_user_id}:{lease_id}` with `60s` TTL), and `policy:studio_admin_only`.
 5. **Step 5 — Backend API Routes (`05-api-contracts.md`)**:
    - Implement `GET /api/v1/profiles`, `POST /api/v1/profiles`, `GET /api/v1/catalog/billboard`, `POST /api/v1/playback/session`, `POST /api/v1/watch-progress`, and `POST /api/v1/studio/titles`.
 6. **Step 6 — Web & Smart TV Portal (`app:web-tv` — `06-ui-screens-and-flows.md`)**:
@@ -34,7 +34,7 @@ Whether generating from this `Blueprint Base` (using the default frameworks or a
 - **`ADR-01` (`Flowless` Opaque Session + `X-Profile-ID` Header)**:
   - *Decision*: `Flowless` authenticates the account holder (`X-Session-ID`), while the active household sub-profile is passed in `X-Profile-ID` and verified against `profiles.account_user_id == req.user.id`.
   - *Why*: Avoids creating separate email/password credentials for children or household members while keeping per-profile watch history and maturity ratings strictly isolated on the server.
-- **`ADR-02` (L2 Redis Lease Keys with 15s Heartbeat for Concurrent Streams)**:
+- **`ADR-02` (Redis Lease Keys with 15s Heartbeat for Concurrent Streams)**:
   - *Decision*: Track active streams using expiring Redis keys (`TTL = 60s`) refreshed every `15s` by `POST /api/v1/watch-progress` instead of permanent database booleans.
   - *Why*: If a user closes their browser tab or loses mobile connectivity without clicking "Stop", the stream slot automatically releases within 60 seconds without manual support intervention.
 - **`ADR-03` (Short-Lived HMAC-Signed HLS Manifests)**:
@@ -49,6 +49,6 @@ Whether generating from this `Blueprint Base` (using the default frameworks or a
 
 | Risk | Impact | Mitigation |
 |---|---|---|
-| **Orphaned stream locks when client crashes** | Subscriber locked out of starting a new stream | L2 Redis lease keys expire automatically after `60s` without a heartbeat; starting playback on the same `(profile_id, device_id)` reuses the existing lease key. |
-| **Redis cluster transient network blip** | Billboard or playback authorization could fail | `HybridCache` catches Redis errors and falls back to L1 in-memory LRU + L3 PostgreSQL (`watch_history.updated_at > now() - interval '60 seconds'`). |
+| **Orphaned stream locks when client crashes** | Subscriber locked out of starting a new stream | Redis lease keys expire automatically after `60s` without a heartbeat; starting playback on the same `(profile_id, device_id)` reuses the existing lease key. |
+| **Redis cluster transient network blip** | Billboard or playback authorization could fail | The cache layer catches Redis errors and reads from PostgreSQL for that request, without switching on a parallel local LRU (`watch_history.updated_at > now() - interval '60 seconds'`). |
 | **Client spoofing `account_user_id` or `maturity_rank`** | Privilege escalation or Kids profile bypass | `app:streaming-api` never reads `account_user_id` or `max_maturity_rank` from client payloads on read/play routes; both are resolved server-side from `req.user.id` and `profiles`. |

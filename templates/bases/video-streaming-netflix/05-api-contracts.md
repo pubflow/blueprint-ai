@@ -13,9 +13,9 @@
 | `route:list_profiles` | `GET /api/v1/profiles` | `app:streaming-api` | `requireAuth` | `policy:profile_ownership` | `role:subscriber_owner`, `role:profile_viewer` | Lists household profiles belonging to `req.user.id` (`pin_hash` redacted). |
 | `route:create_profile` | `POST /api/v1/profiles` | `app:streaming-api` | `requireAuth` | `policy:profile_ownership` | `role:subscriber_owner` | Creates a household profile (max 5 per account) with maturity rank and optional PIN. |
 | `route:get_billboard` | `GET /api/v1/catalog/billboard` | `app:streaming-api` | `requireAuth` | `policy:profile_ownership`, `policy:maturity_gate` | `role:subscriber_owner`, `role:profile_viewer` | Returns featured hero title, *"Continue Watching"* row for `X-Profile-ID`, and maturity-filtered genre rows. |
-| `route:start_playback` | `POST /api/v1/playback/session` | `app:streaming-api` | `requireAuth` | `policy:profile_ownership`, `policy:maturity_gate`, `policy:concurrent_streams` | `role:subscriber_owner`, `role:profile_viewer` | Acquires an L2 Redis stream lease and returns a 2-hour signed HLS manifest URL + resume timestamp. |
+| `route:start_playback` | `POST /api/v1/playback/session` | `app:streaming-api` | `requireAuth` | `policy:profile_ownership`, `policy:maturity_gate`, `policy:concurrent_streams` | `role:subscriber_owner`, `role:profile_viewer` | Acquires a Redis stream lease and returns a 2-hour signed HLS manifest URL + resume timestamp. |
 | `route:save_progress` | `POST /api/v1/watch-progress` | `app:streaming-api` | `requireAuth` | `policy:profile_ownership` | `role:subscriber_owner`, `role:profile_viewer` | 15-second heartbeat that upserts `watch_history` and extends the active Redis stream lease TTL. |
-| `route:studio_publish` | `POST /api/v1/studio/titles` | `app:streaming-api` | `requireUserType("admin")` | `policy:studio_admin_only` | `role:content_admin` | Creates/publishes a movie or series and invalidates `catalog:billboard:*` in `HybridCache`. |
+| `route:studio_publish` | `POST /api/v1/studio/titles` | `app:streaming-api` | `requireUserType("admin")` | `policy:studio_admin_only` | `role:content_admin` | Creates/publishes a movie or series and invalidates `catalog:billboard:*` in the active cache store. |
 
 ---
 
@@ -104,7 +104,7 @@
   - `402 SUBSCRIPTION_INACTIVE`: Account subscription is past due or canceled.
   - `403 MATURITY_RESTRICTED`: `title.maturity_rank > activeProfile.max_maturity_rank`.
   - `403 INVALID_PROFILE_PIN`: Profile has a PIN lock and `profilePin` does not match `pin_hash`.
-  - `429 STREAM_LIMIT_REACHED`: Active household streams in L2 Redis equal `subscription.max_streams`.
+  - `429 STREAM_LIMIT_REACHED`: Active household streams in Redis equal `subscription.max_streams`.
 
 ---
 
